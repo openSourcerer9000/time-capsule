@@ -3,7 +3,6 @@ from pathlib import Path
 import pandas as pd, numpy as np
 from pandas.api.types import is_datetime64_any_dtype as is_datetime
 from copy import deepcopy
-from pydantic.utils import deep_update
 import xarray as xr
 # from funkshuns import *
 
@@ -44,7 +43,16 @@ class NanConverter(json.JSONEncoder):
         obj = nan2None(obj)
         return super().iterencode(obj, *args, **kwargs)
     
-def deposit(outJSON,tcdf,attrz=None,layout={},data={},
+def _deep_update(base, update):
+    """Recursively merge dictionaries without relying on Pydantic internals."""
+    merged = deepcopy(base)
+    for key, value in update.items():
+        merged[key] = _deep_update(merged.get(key, {}), value) \
+            if isinstance(value, dict) and isinstance(merged.get(key), dict) else deepcopy(value)
+    return merged
+
+
+def deposit(outJSON,tcdf,attrz=None,layout=None,data=None,
                     xtitle=None,ytitle=None,JSONindent=None):
     '''bounce outJSON timecapsule with specified data according to the timecapsule specification\n
     tcdf.index is the unified X axis, with xtitle as tcdf.index.name\n
@@ -80,22 +88,23 @@ def deposit(outJSON,tcdf,attrz=None,layout={},data={},
     #  but passing the dict obj to an api will need this handled first
     X = nan2None(X) 
         
-    lyt = deepcopy(layout)
+    lyt = deepcopy(layout or {})
+    data = data or {}
 
-    xtitle = df.index.name
+    xtitle = df.index.name if xtitle is None else xtitle
     if xtitle:
-        lyt = deep_update(lyt,{
+        lyt = _deep_update(lyt,{
             'xaxis': {
                 'title':{'text':xtitle}}
         })
     legendtitle = lyt.get('legend',{}).get('title',{}).get('text',None) or df.columns.name
     if legendtitle:
-        lyt = deep_update(lyt,{
+        lyt = _deep_update(lyt,{
             'legend': {
                 'title':{'text':legendtitle}}
         })
     if ytitle:
-        lyt = deep_update(lyt,{
+        lyt = _deep_update(lyt,{
             'yaxis': {
                 'title':{'text':ytitle}}
         })
@@ -529,7 +538,11 @@ def toDF(tc) -> pd.DataFrame:
 
     df = pd.DataFrame(cols)
     if 'x' in jsn:
-        df.index = jsn['x']
+        values = jsn['x']
+        try:
+            df.index = pd.to_datetime(values)
+        except (TypeError, ValueError):
+            df.index = values
     df.index.name = jsn.get('layout', {}).get('xaxis', {}).get('title', {}).get('text', None)
 
     df.attrs = jsn.get('attrz', {})
